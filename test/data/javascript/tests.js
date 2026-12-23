@@ -2812,6 +2812,8 @@ exports.test_data = {
           input: 'str =A++<22 ? "</x>" : "";',
           output: 'str = A++ < 22 ? "</x>" : "";'
         },
+        { comment: 'not closed', fragment: true, unchanged: 'xml = <a>' },
+        { fragment: true, unchanged: 'x = `${<a>' },
         { input: 'xml=<a b="c"><![CDATA[d/></a></{}]]></a>;', output: 'xml = <a b="c"><![CDATA[d/></a></{}]]></a>;' },
 
         {
