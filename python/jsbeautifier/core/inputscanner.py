@@ -36,6 +36,9 @@ class InputScanner:
     def restart(self):
         self.__position = 0
 
+    def get_position(self):
+        return self.__position
+
     def back(self):
         if self.__position > 0:
             self.__position -= 1

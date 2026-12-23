@@ -323,6 +323,72 @@ exports.test_data = {
         }
       ]
     }, {
+      name: "Code inside template strings",
+      description: "The end of a template string is found by reading the code inside ${}, which is never changed",
+      template: "^^^ $$$",
+      tests: [{
+          comment: 'Issue #1759 - nested template strings after a "}"',
+          unchanged: '`${({x})=>`${5}`}`'
+        },
+        {
+          input: '+eval(`${({x})=>`${5}`}`)({x:1})+1',
+          output: [
+            '+eval(`${({x})=>`${5}`}`)({',
+            '    x: 1',
+            '}) + 1'
+          ]
+        },
+        { unchanged: '`${function(){return n={},Object.keys(n).map((e=>`${encodeURIComponent(e)}=${encodeURIComponent(n[e])}`)).join("&");var n}()}`' },
+        { unchanged: 'x = `${f({ a: 1 }, `${b} c`)}`;' },
+        { unchanged: 'x = `${f(a, `${b} c`)}`;' },
+        { unchanged: 'x = `${f("}", `${b} c`)}`;' },
+        { comment: 'the code after it is formatted', input: 'x=`${f({a:1},`${b} c`)}`;y=1', output: 'x = `${f({a:1},`${b} c`)}`;\ny = 1' },
+
+        { comment: 'braces and backticks that are not code', unchanged: 'x = `${f("}`", `${b}  c`)}  d`;' },
+        { unchanged: 'x = `${"}" + `${b}  c`}  d`;' },
+        { unchanged: 'x = `${f("\\\\"}`${", `${b}  c`)}  d`;' },
+        { unchanged: 'x = `${a.replace(/[`}/]/g, `${b}  c`)}  d`;' },
+        { unchanged: 'x = `${a.replace(/\\\\/}`${/g, `${b}  c`)}  d`;' },
+        { unchanged: 'x = `${/* }` ${ */ f(`${b}  c`)}  d`;' },
+        { unchanged: 'x = `${f( // }` ${\n  `${b}  c`)}  d`;' },
+        { unchanged: 'x = `} {  ${a}  }  \\\\`  \\\\${  $  $$  {`;' },
+        { unchanged: 'x = `a$${b}$`;' },
+
+        { comment: 'other code', unchanged: 'x = `${{a:{b:1}}.a.b}  ${`${{}}  d`}`;' },
+        { unchanged: 'x = `${class { #a=1; b(){ return `${this.#a}  }`; } }}  c`;' },
+        { unchanged: 'x = `${items.map(i=>{ if(i){ return `<li>${i}  </li>` } })}  c`;' },
+        { unchanged: 'x = `${`${`${`${{a:`}`}.a}  1`}  2`}  3`}  4`;' },
+        { unchanged: 'x = `${a/2}  ${`b`/2}  /`;' },
+        { comment: 'private names that start with #include', input: 'x=`${this.#includeFiles(`}`)}  a`;y=1', output: 'x = `${this.#includeFiles(`}`)}  a`;\ny = 1' },
+        { input: 'x=`${this.#include ? 1 : `}`}  a`;y=1', output: 'x = `${this.#include ? 1 : `}`}  a`;\ny = 1' },
+        { unchanged: 'x = `${class {\n#includeFiles(a){ return `${a}  }`; }\n}}  b`;' },
+
+        { comment: 'after a template string', input: 'x=`${{a:1}}`/2/b;', output: 'x = `${{a:1}}` / 2 / b;' },
+        { input: 'x=`${{a:1}}`.length;', output: 'x = `${{a:1}}`.length;' },
+        { input: 'x=`${{a:1}}`in y;', output: 'x = `${{a:1}}` in y;' },
+        { input: 'x=String.raw`\\\\d${{a:1}}  \\\\n`+1', output: 'x = String.raw`\\\\d${{a:1}}  \\\\n` + 1' },
+        { input: 'if(a) `${{b:1}}`;else c', output: 'if (a) `${{b:1}}`;\nelse c' },
+
+        { comment: 'at the start of a block', input: '{`${a}b`,c}', output: '{\n    `${a}b`,\n    c\n}' },
+
+        { comment: 'not closed', fragment: true, unchanged: 'x = `a  ${b}  c  =d' },
+        { fragment: true, unchanged: 'x = `a  ${b  =c' },
+        { fragment: true, unchanged: 'x = `a  ${b  =`c' },
+        { fragment: true, unchanged: 'x = `a  ${b(  }  `;  c  =d' },
+        { fragment: true, unchanged: 'x = `a  ${b  /* c  =d' }
+      ]
+    }, {
+      name: "Template strings with other options",
+      description: "",
+      options: [
+        { name: "unescape_strings", value: "true" },
+        { name: "brace_style", value: "'collapse,preserve-inline'" }
+      ],
+      tests: [
+        { comment: 'line breaks inside a template string', unchanged: 'x = { a: `${f(\n1)}` };' },
+        { fragment: true, input: 'x = `\\\\x41${f({a:1},`\\\\x42`)}`;', output: 'x = `A${f({a:1},`B`)}`;' }
+      ]
+    }, {
       name: "Private Class Fields",
       description: "Permit private class fields which are declared with a leading \"#\".",
       tests: [

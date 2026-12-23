@@ -24,6 +24,7 @@
 
 import re
 from ..core.inputscanner import InputScanner
+from ..core.token import Token
 from ..core.tokenizer import TokenTypes as BaseTokenTypes
 from ..core.tokenizer import Tokenizer as BaseTokenizer
 from ..core.tokenizer import TokenizerPatterns as BaseTokenizerPatterns
@@ -44,6 +45,8 @@ class TokenTypes(BaseTokenTypes):
     RESERVED = "TK_RESERVED"
     SEMICOLON = "TK_SEMICOLON"
     STRING = "TK_STRING"
+    START_STRING = "TK_START_STRING"  # the opening "`" of a template string
+    END_STRING = "TK_END_STRING"  # the closing "`" of a template string
     EQUALS = "TK_EQUALS"
     OPERATOR = "TK_OPERATOR"
     COMMA = "TK_COMMA"
@@ -164,7 +167,6 @@ class TokenizerPatterns(BaseTokenizerPatterns):
         self.single_quote = templatable.until(r"['\\\n\r]")
         self.double_quote = templatable.until(r'["\\\n\r]')
         self.template_text = templatable.until(r"[`\\$]")
-        self.template_expression = templatable.until(r"[`}\\]")
 
 
 class Tokenizer(BaseTokenizer):
@@ -197,22 +199,28 @@ class Tokenizer(BaseTokenizer):
         return (
             current_token.type == TOKEN.START_BLOCK
             or current_token.type == TOKEN.START_EXPR
+            or current_token.type == TOKEN.START_STRING
         )
 
     def _is_closing(self, current_token, open_token):
         return (
             current_token.type == TOKEN.END_BLOCK
             or current_token.type == TOKEN.END_EXPR
+            or current_token.type == TOKEN.END_STRING
         ) and (
             open_token is not None
             and (
                 (current_token.text == "]" and open_token.text == "[")
                 or (current_token.text == ")" and open_token.text == "(")
-                or (current_token.text == "}" and open_token.text == "{")
+                or (current_token.text == "}" and open_token.type == TOKEN.START_BLOCK)
+                or (current_token.text == "`" and open_token.type == TOKEN.START_STRING)
             )
         )
 
     def _get_next_token(self, previous_token, open_token):
+        if open_token is not None and open_token.type == TOKEN.START_STRING:
+            return self._read_template_string()
+
         token = None
         self._readWhitespace()
 
@@ -286,10 +294,13 @@ class Tokenizer(BaseTokenizer):
                     and (previous_token.text == "set" or previous_token.text == "get")
                 )
             ) and reserved_word_pattern.match(resulting_string):
-                if (resulting_string == "in" or resulting_string == "of") and (
-                    previous_token.type == TOKEN.WORD
-                    or previous_token.type == TOKEN.STRING
-                ):
+                if (
+                    resulting_string == "in" or resulting_string == "of"
+                ) and previous_token.type in [
+                    TOKEN.WORD,
+                    TOKEN.STRING,
+                    TOKEN.END_STRING,
+                ]:
                     # in and of are operators, need to hack
                     return self._create_token(TOKEN.OPERATOR, resulting_string)
 
@@ -322,14 +333,16 @@ class Tokenizer(BaseTokenizer):
         return token
 
     def _read_string(self, c):
-        if c == "`" or c == "'" or c == '"':
+        if c == "`":
+            token = self._create_token(TOKEN.START_STRING, c)
+            token.position = self._input.get_position()
+            self._input.next()
+            return token
+        elif c == "'" or c == '"':
             resulting_string = self._input.next()
             self.has_char_escapes = False
 
-            if c == "`":
-                resulting_string += self.parse_string("`", True, "${")
-            else:
-                resulting_string += self.parse_string(c)
+            resulting_string += self._read_string_text(c)
 
             if self.has_char_escapes and self._options.unescape_strings:
                 resulting_string = self.unescape_string(resulting_string)
@@ -342,6 +355,27 @@ class Tokenizer(BaseTokenizer):
             return self._create_token(TOKEN.STRING, resulting_string)
 
         return None
+
+    # Reads the next token of the template string that is open: its text up to the next "${" or "`",
+    # or one of these. What follows a "${" is read as ordinary code, up to the "}" that closes it.
+    # Whitespace in a template string is part of the text, so these tokens have none before them.
+    def _read_template_string(self):
+        c = self._input.peek()
+        token = None
+        if c is None:
+            token = Token(TOKEN.EOF, "")
+        elif c == "`":
+            token = Token(TOKEN.END_STRING, c)
+            token.position = self._input.get_position()
+            self._input.next()
+        elif c == "$" and self._input.peek(1) == "{":
+            token = Token(TOKEN.START_BLOCK, self._input.next() + self._input.next())
+        else:
+            token = Token(
+                TOKEN.RAW,
+                re.sub(all_string_line_breaks, "\n", self._read_string_text("`")),
+            )
+        return token
 
     def _read_regexp(self, c, previous_token):
         if c == "/" and self.allowRegExOrXML(previous_token):
@@ -561,21 +595,23 @@ class Tokenizer(BaseTokenizer):
             or (previous_token.type in self.__regexTokens)
         )
 
-    def parse_string(self, delimiter, allow_unescaped_newlines=False, start_sub=None):
+    # Reads the text of a string up to its closing delimiter.
+    # Text in quotes also ends at a newline, and text in a template string at a "${".
+    def _read_string_text(self, delimiter):
         if delimiter == "'":
             pattern = self._patterns.single_quote
         elif delimiter == '"':
             pattern = self._patterns.double_quote
         elif delimiter == "`":
             pattern = self._patterns.template_text
-        elif delimiter == "}":
-            pattern = self._patterns.template_expression
         resulting_string = pattern.read()
         next = ""
         while self._input.hasNext():
             next = self._input.next()
             if next == delimiter or (
-                not allow_unescaped_newlines and string_newline.match(next)
+                (next == "$" and self._input.peek() == "{")
+                if delimiter == "`"
+                else string_newline.match(next)
             ):
                 self._input.back()
                 break
@@ -587,24 +623,13 @@ class Tokenizer(BaseTokenizer):
                     self._input.next()
 
                 next += self._input.next()
-            elif start_sub is not None:
-                if start_sub == "${" and next == "$" and self._input.peek() == "{":
-                    next += self._input.next()
-
-                if start_sub == next:
-                    if delimiter == "`":
-                        next += self.parse_string("}", allow_unescaped_newlines, "`")
-                    else:
-                        next += self.parse_string("`", allow_unescaped_newlines, "${")
-
-                    if self._input.hasNext():
-                        next += self._input.next()
 
             next += pattern.read()
             resulting_string += next
         return resulting_string
 
-    def unescape_string(self, s):
+    @staticmethod
+    def unescape_string(s):
         # You think that a regex would work for this
         # return s.replace(/\\x([0-9a-f]{2})/gi, function(match, val) {
         #         return String.fromCharCode(parseInt(val, 16));

@@ -40,6 +40,10 @@ InputScanner.prototype.restart = function() {
   this.__position = 0;
 };
 
+InputScanner.prototype.get_position = function() {
+  return this.__position;
+};
+
 InputScanner.prototype.back = function() {
   if (this.__position > 0) {
     this.__position -= 1;

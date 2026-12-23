@@ -36,4 +36,6 @@ class Token:
         self.opened = None
         self.closed = None
         self.directives = None
+        # where the token starts in the source, only set for tokens that need it
+        self.position = None
         self.is_unary_prefix = False

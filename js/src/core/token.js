@@ -48,6 +48,7 @@ function Token(type, text, newlines, whitespace_before) {
   this.opened = null;
   this.closed = null;
   this.directives = null;
+  this.position = null; // where the token starts in the source, only set for tokens that need it
 }
 
 
